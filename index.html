@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grounded 2 Trinket Effect and Recipe Finder</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #0f1115;
+    color: #e6e8eb;
+    padding: 16px;
+  }
+  h1 { font-size: 1.3rem; margin: 0 0 4px; }
+  p.sub { color: #9aa1ab; margin: 0 0 16px; font-size: 0.9rem; }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 16px;
+    align-items: center;
+  }
+  select, input {
+    background: #1b1e25;
+    color: #e6e8eb;
+    border: 1px solid #333a45;
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 0.9rem;
+  }
+  input[type="search"] { flex: 1; min-width: 160px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+  .tabs button {
+    background: #1b1e25;
+    color: #9aa1ab;
+    border: 1px solid #333a45;
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+  .tabs button.active { color: #e6e8eb; border-color: #7fd99a; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #262b33; vertical-align: top; }
+  th { color: #9aa1ab; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  th.active { color: #e6e8eb; }
+  tr:hover td { background: #171a20; }
+  .section { color: #7fd99a; font-weight: 600; white-space: nowrap; }
+  .muted { color: #6b7280; }
+  .count { color: #9aa1ab; font-size: 0.85rem; margin-bottom: 8px; }
+  .hidden { display: none; }
+  footer { margin-top: 24px; color: #6b7280; font-size: 0.78rem; line-height: 1.5; }
+</style>
+</head>
+<body>
+<h1>Grounded 2 Trinket Effect and Recipe Finder</h1>
+<p class="sub">Every trinket's effect, how to get it, and its recipe, in one lookup.</p>
+
+<div class="tabs">
+  <button id="tabByTrinket" class="active">By trinket</button>
+  <button id="tabByIngredient">Where do I use an ingredient?</button>
+</div>
+
+<div id="viewByTrinket">
+  <div class="controls">
+    <select id="sectionFilter"><option value="">All sections</option></select>
+    <input id="search" type="search" placeholder="Search name, effect, or recipe ingredient...">
+  </div>
+
+  <div class="count" id="count"></div>
+
+  <table id="dataTable">
+    <thead>
+      <tr>
+        <th data-key="name">Name</th>
+        <th data-key="section">Section</th>
+        <th data-key="effect">Effect</th>
+        <th data-key="howToGetIt">How to Get It</th>
+        <th data-key="recipe">Recipe</th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+</div>
+
+<div id="viewByIngredient" class="hidden">
+  <div class="controls">
+    <select id="ingredientFilter"><option value="">Pick an ingredient...</option></select>
+  </div>
+  <div class="count" id="ingredientCount"></div>
+  <table id="ingredientTable">
+    <thead>
+      <tr>
+        <th>Trinket</th>
+        <th>Section</th>
+        <th>Recipe</th>
+      </tr>
+    </thead>
+    <tbody id="ingredientRows"></tbody>
+  </table>
+</div>
+
+<footer>
+  Source: <a href="https://bloxodes.com/wiki/grounded-2/trinkets" style="color:#9aa1ab">bloxodes.com Grounded 2 wiki, Trinkets</a>,
+  fetched 2026-12-17. Single source; verify in game. Unofficial fan tool, not affiliated with the developers.
+</footer>
+
+<script src="data.js"></script>
+<script>
+(function () {
+  var rowsEl = document.getElementById("rows");
+  var countEl = document.getElementById("count");
+  var sectionFilter = document.getElementById("sectionFilter");
+  var search = document.getElementById("search");
+  var sortKey = "name";
+  var sortDir = 1;
+
+  var tabByTrinket = document.getElementById("tabByTrinket");
+  var tabByIngredient = document.getElementById("tabByIngredient");
+  var viewByTrinket = document.getElementById("viewByTrinket");
+  var viewByIngredient = document.getElementById("viewByIngredient");
+  var ingredientFilter = document.getElementById("ingredientFilter");
+  var ingredientCount = document.getElementById("ingredientCount");
+  var ingredientRows = document.getElementById("ingredientRows");
+
+  function uniqueSorted(values) {
+    var seen = {};
+    var out = [];
+    values.forEach(function (v) {
+      if (v && !seen[v]) {
+        seen[v] = true;
+        out.push(v);
+      }
+    });
+    out.sort();
+    return out;
+  }
+
+  function populateSelect(el, values) {
+    values.forEach(function (v) {
+      var opt = document.createElement("option");
+      opt.value = v;
+      opt.textContent = v;
+      el.appendChild(opt);
+    });
+  }
+
+  function escapeHtml(s) {
+    if (s == null) return "";
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+
+  function parseIngredients(recipe) {
+    if (!recipe) return [];
+    var text = recipe.trim();
+    if (text.charAt(text.length - 1) === ".") {
+      text = text.slice(0, -1);
+    }
+    var parts = text.split(",").map(function (s) { return s.trim(); });
+    var last = parts[parts.length - 1];
+    var atIdx = last.indexOf(" at a ");
+    if (atIdx !== -1) {
+      parts[parts.length - 1] = last.slice(0, atIdx);
+    }
+    return parts.map(function (p) {
+      var m = p.match(/^\d+\s+(.+)$/);
+      return m ? m[1].trim() : p.trim();
+    }).filter(Boolean);
+  }
+
+  var allSections = uniqueSorted(TRINKETS_DATA.map(function (d) { return d.section; }));
+  populateSelect(sectionFilter, allSections);
+
+  var allIngredients = uniqueSorted(TRINKETS_DATA.reduce(function (acc, d) {
+    return acc.concat(parseIngredients(d.recipe));
+  }, []));
+  populateSelect(ingredientFilter, allIngredients);
+
+  function filtered() {
+    var section = sectionFilter.value;
+    var q = search.value.trim().toLowerCase();
+
+    return TRINKETS_DATA.filter(function (d) {
+      if (section && d.section !== section) return false;
+      if (q) {
+        var hay = ((d.name || "") + " " + (d.effect || "") + " " + (d.recipe || "")).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+  }
+
+  function sorted(list) {
+    var withIdx = list.map(function (d, i) { return [d, i]; });
+    withIdx.sort(function (a, b) {
+      var av = a[0][sortKey];
+      var bv = b[0][sortKey];
+      var aNull = av === null || av === undefined;
+      var bNull = bv === null || bv === undefined;
+      if (aNull && bNull) return a[1] - b[1];
+      if (aNull) return 1;
+      if (bNull) return -1;
+      av = String(av).toLowerCase();
+      bv = String(bv).toLowerCase();
+      if (av < bv) return -1 * sortDir;
+      if (av > bv) return 1 * sortDir;
+      return a[1] - b[1];
+    });
+    return withIdx.map(function (p) { return p[0]; });
+  }
+
+  function render() {
+    var list = sorted(filtered());
+    countEl.textContent = list.length + " of " + TRINKETS_DATA.length + " trinkets";
+    rowsEl.innerHTML = list.map(function (d) {
+      return (
+        "<tr>" +
+        "<td>" + escapeHtml(d.name) + "</td>" +
+        "<td class=\"section\">" + escapeHtml(d.section) + "</td>" +
+        "<td>" + escapeHtml(d.effect || "-") + "</td>" +
+        "<td>" + escapeHtml(d.howToGetIt || "-") + "</td>" +
+        "<td>" + (d.recipe ? escapeHtml(d.recipe) : '<span class="muted">-</span>') + "</td>" +
+        "</tr>"
+      );
+    }).join("");
+
+    document.querySelectorAll("#dataTable th[data-key]").forEach(function (th) {
+      th.classList.toggle("active", th.getAttribute("data-key") === sortKey);
+    });
+  }
+
+  document.querySelectorAll("#dataTable th[data-key]").forEach(function (th) {
+    th.addEventListener("click", function () {
+      var key = th.getAttribute("data-key");
+      if (sortKey === key) {
+        sortDir = -sortDir;
+      } else {
+        sortKey = key;
+        sortDir = 1;
+      }
+      render();
+    });
+  });
+
+  [sectionFilter].forEach(function (el) {
+    el.addEventListener("change", render);
+  });
+  search.addEventListener("input", render);
+
+  function renderIngredientView() {
+    var ingredient = ingredientFilter.value;
+    var matches = ingredient
+      ? TRINKETS_DATA.filter(function (d) {
+          return parseIngredients(d.recipe).indexOf(ingredient) !== -1;
+        })
+      : [];
+    ingredientCount.textContent = ingredient
+      ? matches.length + " trinket(s) use " + ingredient
+      : "Pick an ingredient to see which trinkets use it.";
+    ingredientRows.innerHTML = matches.map(function (d) {
+      return (
+        "<tr>" +
+        "<td>" + escapeHtml(d.name) + "</td>" +
+        "<td class=\"section\">" + escapeHtml(d.section) + "</td>" +
+        "<td>" + escapeHtml(d.recipe || "-") + "</td>" +
+        "</tr>"
+      );
+    }).join("");
+  }
+
+  ingredientFilter.addEventListener("change", renderIngredientView);
+
+  function showTab(which) {
+    if (which === "trinket") {
+      tabByTrinket.classList.add("active");
+      tabByIngredient.classList.remove("active");
+      viewByTrinket.classList.remove("hidden");
+      viewByIngredient.classList.add("hidden");
+    } else {
+      tabByTrinket.classList.remove("active");
+      tabByIngredient.classList.add("active");
+      viewByTrinket.classList.add("hidden");
+      viewByIngredient.classList.remove("hidden");
+    }
+  }
+
+  tabByTrinket.addEventListener("click", function () { showTab("trinket"); });
+  tabByIngredient.addEventListener("click", function () { showTab("ingredient"); });
+
+  render();
+  renderIngredientView();
+})();
+</script>
+</body>
+</html>
